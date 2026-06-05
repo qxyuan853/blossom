@@ -4,6 +4,7 @@ import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.StrUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.blossom.backend.base.auth.AuthContext;
 import com.blossom.backend.server.article.TagEnum;
 import com.blossom.backend.server.article.draft.ArticleMapper;
 import com.blossom.backend.server.article.draft.pojo.ArticleEntity;
@@ -121,7 +122,9 @@ public class FolderService extends ServiceImpl<FolderMapper, FolderEntity> {
      * @param id 文件夹ID
      */
     public FolderEntity selectById(Long id) {
-        return baseMapper.selectOne(new LambdaQueryWrapper<FolderEntity>().eq(FolderEntity::getId, id));
+        return baseMapper.selectOne(new LambdaQueryWrapper<FolderEntity>()
+                .eq(FolderEntity::getId, id)
+                .eq(FolderEntity::getUserId, AuthContext.getUserId()));
     }
 
     /**
@@ -165,6 +168,8 @@ public class FolderService extends ServiceImpl<FolderMapper, FolderEntity> {
     @Transactional(rollbackFor = Exception.class)
     public Long update(FolderEntity folder) {
         updateParamValid(folder);
+        // Restrict the update to the current user's own folder (pairs with the user_id clause in updById).
+        folder.setUserId(AuthContext.getUserId());
         updateStorePath(folder);
         baseMapper.updById(folder);
         return folder.getId();
@@ -179,6 +184,12 @@ public class FolderService extends ServiceImpl<FolderMapper, FolderEntity> {
      */
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long folderId) {
+        // Only allow deleting the current user's own folder, to prevent cross-user (IDOR) deletion.
+        FolderEntity owned = baseMapper.selectOne(new LambdaQueryWrapper<FolderEntity>()
+                .eq(FolderEntity::getId, folderId)
+                .eq(FolderEntity::getUserId, AuthContext.getUserId()));
+        XzException404.throwBy(owned == null, "文件夹[" + folderId + "]信息不存在");
+
         // 文件夹下有文件夹, 无法删除
         if (baseMapper.recursiveToChildren(CollUtil.newArrayList(folderId)).stream().anyMatch(d -> !d.getId().equals(folderId))) {
             throw new XzException500("文件夹下有子文件夹, 无法删除, 请先删除子文件夹");
